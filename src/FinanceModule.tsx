@@ -172,6 +172,32 @@ export default function FinanceModule({ organizationId, clients, canAccess }: {
 
   const formTotal = invForm.items.reduce((s, r) => s + (Number(r.quantity) || 0) * (Number(r.unit_price) || 0), 0);
 
+  async function writeInvoiceAudit(
+    action: "invoice.created" | "invoice.deleted",
+    invoiceId: string,
+    invoiceNumber: string
+  ): Promise<string | null> {
+    if (!supabase) return "Supabase is not configured.";
+
+    const { data: { user }, error: userError } = await supabase.auth.getUser();
+
+    if (userError || !user) {
+      return userError?.message ?? "Could not identify the signed-in user.";
+    }
+
+    const { error } = await supabase.from("audit_logs").insert({
+      organization_id: organizationId,
+      actor_user_id: user.id,
+      action,
+      entity_type: "invoice",
+      entity_id: invoiceId,
+      details: { invoice_number: invoiceNumber }
+    });
+
+    return error?.message ?? null;
+  }
+
+
   async function createInvoice(e: React.FormEvent) {
     e.preventDefault();
     if (!supabase) return;
@@ -185,7 +211,7 @@ export default function FinanceModule({ organizationId, clients, canAccess }: {
     const { data: inv, error } = await supabase.from("invoices").insert({
       organization_id: organizationId, client_id: invForm.client_id, project_id: invForm.project_id || null,
       currency: invForm.currency, issue_date: invForm.issue_date, due_date: invForm.due_date || null, notes: invForm.notes.trim() || null
-    }).select("id").single();
+    }).select("id,invoice_number").single();
     if (error || !inv) { setMessage(`Invoice not saved: ${error?.message ?? "unknown error"}`); setSaving(false); return; }
     const { error: itemsError } = await supabase.from("invoice_items").insert(rows.map(r => ({
       organization_id: organizationId, invoice_id: inv.id, description: r.description.trim(), quantity: Number(r.quantity), unit_price: Number(r.unit_price)
@@ -194,9 +220,24 @@ export default function FinanceModule({ organizationId, clients, canAccess }: {
       await supabase.from("invoices").delete().eq("id", inv.id).eq("organization_id", organizationId);
       setMessage(`Invoice lines not saved, so the draft was discarded: ${itemsError.message}`);
     } else {
-      setShowInvoice(false); setInvForm(emptyInvoice()); setMessage("Draft invoice created. Mark it as sent when you issue it to the client.");
-      await load(); setSelectedId(inv.id);
-    }
+  setShowInvoice(false);
+  setInvForm(emptyInvoice());
+
+  await load();
+  setSelectedId(inv.id);
+
+  const auditError = await writeInvoiceAudit(
+    "invoice.created",
+    inv.id,
+    inv.invoice_number
+  );
+
+  setMessage(
+    auditError
+      ? `Draft invoice created, but its activity log could not be saved: ${auditError}`
+      : "Draft invoice created. Mark it as sent when you issue it to the client."
+  );
+}
     setSaving(false);
   }
 
@@ -215,7 +256,22 @@ export default function FinanceModule({ organizationId, clients, canAccess }: {
     setBusyId(inv.id); setMessage("");
     const { error } = await supabase.from("invoices").delete().eq("id", inv.id).eq("organization_id", organizationId);
     if (error) setMessage(`Delete failed: ${error.message}`);
-    else { setSelectedId(null); await load(); }
+    else {
+  setSelectedId(null);
+  await load();
+
+  const auditError = await writeInvoiceAudit(
+    "invoice.deleted",
+    inv.id,
+    inv.invoice_number
+  );
+
+  setMessage(
+    auditError
+      ? `Invoice deleted, but its activity log could not be saved: ${auditError}`
+      : `Draft invoice ${inv.invoice_number} deleted.`
+  );
+}
     setBusyId(null);
   }
 
