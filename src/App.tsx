@@ -763,7 +763,16 @@ async function changeApplicationArchiveStatus(archive: boolean) {
         {section==="Applications" && canManageApplications && <button className="primary" onClick={()=>openApplication()}><Plus size={17}/> Add application</button>}
         {section==="Team & access" && canManageTeam && <button className="primary" onClick={()=>setShowAddMember(true)}><UserPlus size={17}/> Add team member</button>}</div>
         {error && <div className="alert">{error}</div>}
-        {loading ? <div className="panel loading">Loading your secure workspace…</div> : section==="Overview" ? <Overview clients={clients} apps={apps} onGo={setSection} organizationId={organizationId} canAccessFinance={canAccessFinance}/> :
+        {loading ? <div className="panel loading">Loading your secure workspace…</div> : section==="Overview" ? <Overview
+  clients={clients}
+  apps={apps}
+  clientApplications={clientApplications}
+  projectAssignments={projectAssignments}
+  canManageProjects={canManageProjects}
+  onGo={setSection}
+  organizationId={organizationId}
+  canAccessFinance={canAccessFinance}
+/> :
           section==="Clients" ? <><section className="panel"><div className="toolbar"><div><b>Client directory</b><p className="muted tiny">Prospects and active client accounts</p></div><div className="search"><Search size={16}/><input placeholder="Search clients…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div><div className="table-wrap"><table><thead><tr><th>CLIENT</th><th>BUSINESS TYPE</th><th>LOCATION</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>{filtered.map(c=><tr key={c.id}><td><b>{c.client_name}</b><small className="subcell">{c.id.slice(0,8)}</small></td><td>{c.business_type||"—"}</td><td>{c.location||"—"}</td><td><span className={`status ${c.status}`}>{c.status}</span></td><td>{new Date(c.created_at).toLocaleDateString()}</td>
 <td>
   {(canManageClients || clientAssignments[c.id] === "edit") && (
@@ -1312,16 +1321,300 @@ function TeamAccess({
   </section>;
 }
 
-function Overview({clients,apps,onGo,organizationId,canAccessFinance}:{clients:Client[];apps:Product[];onGo:(s:Section)=>void;organizationId:string|null;canAccessFinance:boolean}) {
-  const active = clients.filter(c=>c.status==="active").length;
-  const prospect = clients.filter(c=>c.status==="prospect").length;
-  return <><div className="stats">
-    <Stat label="Total clients" value={clients.length} icon={<Building2/>} note="Registered accounts"/>
-    <Stat label="Active clients" value={active} icon={<Users/>} note="Currently active"/>
-    <Stat label="Applications" value={apps.length} icon={<AppWindow/>} note="In the product registry"/>
-    <Stat label="Prospects" value={prospect} icon={<Activity/>} note="Awaiting conversion"/>
-  </div>{organizationId && <OperationsSummary organizationId={organizationId} canAccessFinance={canAccessFinance} onGo={onGo}/>}<div className="two-col"><section className="panel"><div className="panel-title"><div><h3>Recent clients</h3><p className="muted tiny">Latest records in your directory</p></div><button className="text-btn" onClick={()=>onGo("Clients")}>View all →</button></div>{clients.slice(0,5).map(c=><div className="list-row" key={c.id}><div className="round-icon"><Building2 size={17}/></div><div className="grow"><b>{c.client_name}</b><small>{c.business_type||"Business"} · {c.location||"Location not set"}</small></div><span className={`status ${c.status}`}>{c.status}</span></div>)}{!clients.length&&<p className="empty">Your client directory is ready. Add your first client record.</p>}</section><section className="panel"><div className="panel-title"><div><h3>Application portfolio</h3><p className="muted tiny">Registered Nexora products</p></div><button className="text-btn" onClick={()=>onGo("Applications")}>View all →</button></div>{apps.slice(0,5).map(a=><div className="list-row" key={a.id}><div className="round-icon"><AppWindow size={17}/></div><div className="grow"><b>{a.app_name}</b><small>{a.app_code} · {a.current_version||"Version pending"}</small></div><span className={`status ${a.status}`}>{a.status}</span></div>)}{!apps.length&&<p className="empty">Add your Nexora products to the application registry.</p>}</section></div><section className="notice"><ShieldCheck/><div><b>Security-first rollout</b><p>Client data is protected by database access policies. Complete administrator bootstrap and verify role-based access before publishing this portal.</p></div></section></>;
+
+function Overview({
+  clients,
+  apps,
+  clientApplications,
+  projectAssignments,
+  canManageProjects,
+  onGo,
+  organizationId,
+  canAccessFinance
+}: {
+  clients: Client[];
+  apps: Product[];
+  clientApplications: ClientApplication[];
+  projectAssignments: Record<string, "view" | "edit">;
+  canManageProjects: boolean;
+  onGo: (s: Section) => void;
+  organizationId: string | null;
+  canAccessFinance: boolean;
+}) {
+  type DashboardProject = {
+    id: string;
+    name: string;
+    status: string;
+    due_date: string | null;
+  };
+
+  type DashboardTask = {
+    id: string;
+    project_id: string;
+    title: string;
+    status: string;
+  };
+
+  const [projects, setProjects] = useState<DashboardProject[]>([]);
+  const [tasks, setTasks] = useState<DashboardTask[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadProjectSummary() {
+      const db = supabase;
+      if (!organizationId || !db) {
+        setProjects([]);
+        setTasks([]);
+        setProjectsLoading(false);
+        return;
+      }
+
+      setProjectsLoading(true);
+
+      const [projectResult, taskResult] = await Promise.all([
+        db
+          .from("projects")
+          .select("id,name,status,due_date")
+          .eq("organization_id", organizationId),
+        db
+          .from("project_tasks")
+          .select("id,project_id,title,status")
+          .eq("organization_id", organizationId)
+      ]);
+
+      if (!cancelled) {
+        setProjects(projectResult.error ? [] : (projectResult.data || []));
+        setTasks(taskResult.error ? [] : (taskResult.data || []));
+        setProjectsLoading(false);
+      }
+    }
+
+    loadProjectSummary();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [organizationId]);
+
+  const active = clients.filter(c => c.status === "active").length;
+  const prospect = clients.filter(c => c.status === "prospect").length;
+
+  const visibleProjects = projects.filter(
+    p => canManageProjects || Boolean(projectAssignments[p.id])
+  );
+
+  const visibleProjectIds = new Set(visibleProjects.map(p => p.id));
+  const visibleTasks = tasks.filter(t => visibleProjectIds.has(t.project_id));
+
+  const projectCount = (status: string) =>
+    visibleProjects.filter(p => p.status === status).length;
+
+  const completedTasks = visibleTasks.filter(t => t.status === "done").length;
+  const totalTasks = visibleTasks.length;
+  const taskProgress = totalTasks
+    ? Math.round((completedTasks / totalTasks) * 100)
+    : 0;
+
+  const activeAssignments = clientApplications.filter(
+    assignment => assignment.status === "active"
+  );
+
+  return <>
+    <div className="stats">
+      <Stat label="Total clients" value={clients.length} icon={<Building2/>} note="Registered accounts"/>
+      <Stat label="Active clients" value={active} icon={<Users/>} note="Currently active"/>
+      <Stat label="Applications" value={apps.length} icon={<AppWindow/>} note="In the product registry"/>
+      <Stat label="Prospects" value={prospect} icon={<Activity/>} note="Awaiting conversion"/>
+    </div>
+
+    {organizationId && (
+      <OperationsSummary
+        organizationId={organizationId}
+        canAccessFinance={canAccessFinance}
+        onGo={onGo}
+      />
+    )}
+
+    <div className="two-col">
+      <section className="panel">
+        <div className="panel-title">
+          <div>
+            <h3>Client application coverage</h3>
+            <p className="muted tiny">Active application assignments by product</p>
+          </div>
+          <button className="text-btn" onClick={() => onGo("Applications")}>Manage apps →</button>
+        </div>
+
+        {apps.map(app => {
+          const assignments = activeAssignments.filter(
+            assignment => assignment.application_id === app.id
+          );
+          const assignedClients = assignments
+            .map(assignment => clients.find(c => c.id === assignment.client_id)?.client_name)
+            .filter(Boolean);
+
+          return (
+            <div className="list-row" key={app.id}>
+              <div className="round-icon"><AppWindow size={17}/></div>
+              <div className="grow">
+                <b>{app.app_name}</b>
+                <small>
+                  {assignedClients.length
+                    ? assignedClients.slice(0, 3).join(", ") +
+                      (assignedClients.length > 3 ? ` +${assignedClients.length - 3} more` : "")
+                    : "No active client assignments"}
+                </small>
+              </div>
+              <span className="status">{assignments.length} active</span>
+            </div>
+          );
+        })}
+
+        {!apps.length && <p className="empty">No applications have been registered yet.</p>}
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">
+          <div>
+            <h3>Application deployment</h3>
+            <p className="muted tiny">Production readiness and live application links</p>
+          </div>
+        </div>
+
+        {apps.map(app => (
+          <div className="list-row" key={app.id}>
+            <div className="round-icon"><AppWindow size={17}/></div>
+            <div className="grow">
+              <b>{app.app_name}</b>
+              <small>{app.hosting_provider || "Hosting provider not set"}</small>
+              {app.production_url && (
+                <small>
+                  <a href={app.production_url} target="_blank" rel="noreferrer">
+                    Open production application ↗
+                  </a>
+                </small>
+              )}
+            </div>
+            <span className={`status ${app.status}`}>{app.status}</span>
+          </div>
+        ))}
+
+        {!apps.length && <p className="empty">Add applications to see deployment information.</p>}
+      </section>
+    </div>
+
+    <section className="panel">
+      <div className="panel-title">
+        <div>
+          <h3>Project portfolio</h3>
+          <p className="muted tiny">Project status and task completion overview</p>
+        </div>
+        <button className="text-btn" onClick={() => onGo("Projects")}>View projects →</button>
+      </div>
+
+      {projectsLoading ? (
+        <p className="muted tiny">Loading project summary…</p>
+      ) : (
+        <>
+          <div className="stats">
+            <Stat label="Total projects" value={visibleProjects.length} icon={<Activity/>} note="Visible projects"/>
+            <Stat label="Planning" value={projectCount("planning")} icon={<Activity/>} note="Awaiting execution"/>
+            <Stat label="Active" value={projectCount("active")} icon={<Activity/>} note="Currently underway"/>
+            <Stat label="Completed" value={projectCount("completed")} icon={<ShieldCheck/>} note="Successfully completed"/>
+          </div>
+
+          <div style={{marginTop: 18}}>
+            <div className="panel-title">
+              <div>
+                <b>Task completion</b>
+                <p className="muted tiny">
+                  {completedTasks} of {totalTasks} tasks completed
+                </p>
+              </div>
+              <b>{taskProgress}%</b>
+            </div>
+            <div style={{
+              height: 9,
+              background: "var(--border, #e5e7eb)",
+              borderRadius: 20,
+              overflow: "hidden"
+            }}>
+              <div style={{
+                width: `${taskProgress}%`,
+                height: "100%",
+                background: "var(--primary, #2698d6)",
+                borderRadius: 20
+              }}/>
+            </div>
+          </div>
+
+          {!visibleProjects.length && (
+            <p className="empty">No projects are currently available in this portfolio.</p>
+          )}
+        </>
+      )}
+    </section>
+
+    <div className="two-col">
+      <section className="panel">
+        <div className="panel-title">
+          <div>
+            <h3>Recent clients</h3>
+            <p className="muted tiny">Latest records in your directory</p>
+          </div>
+          <button className="text-btn" onClick={() => onGo("Clients")}>View all →</button>
+        </div>
+
+        {clients.slice(0, 5).map(c => (
+          <div className="list-row" key={c.id}>
+            <div className="round-icon"><Building2 size={17}/></div>
+            <div className="grow">
+              <b>{c.client_name}</b>
+              <small>{c.business_type || "Business"} · {c.location || "Location not set"}</small>
+            </div>
+            <span className={`status ${c.status}`}>{c.status}</span>
+          </div>
+        ))}
+
+        {!clients.length && <p className="empty">Your client directory is ready. Add your first client record.</p>}
+      </section>
+
+      <section className="panel">
+        <div className="panel-title">
+          <div>
+            <h3>Application portfolio</h3>
+            <p className="muted tiny">Registered Nexora products</p>
+          </div>
+          <button className="text-btn" onClick={() => onGo("Applications")}>View all →</button>
+        </div>
+
+        {apps.slice(0, 5).map(app => (
+          <div className="list-row" key={app.id}>
+            <div className="round-icon"><AppWindow size={17}/></div>
+            <div className="grow">
+              <b>{app.app_name}</b>
+              <small>{app.app_code} · {app.current_version || "Version pending"}</small>
+            </div>
+            <span className={`status ${app.status}`}>{app.status}</span>
+          </div>
+        ))}
+
+        {!apps.length && <p className="empty">Add your Nexora products to the application registry.</p>}
+      </section>
+    </div>
+
+    <section className="notice">
+      <ShieldCheck/>
+      <div>
+        <b>Security-first rollout</b>
+        <p>Client data is protected by database access policies. Complete administrator bootstrap and verify role-based access before publishing this portal.</p>
+      </div>
+    </section>
+  </>;
 }
+
 function Stat({label,value,icon,note}:{label:string;value:number;icon:React.ReactNode;note:string}) { return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className="stat-icon">{icon}</span></div><strong>{value}</strong><small>{note}</small></div>; }
 function SetupNotice(){return <main className="login-wrap"><div className="login-card"><div className="brand-mark">N</div><p className="eyebrow">NEXORA SMART SERVICES LTD</p><h1>Connect your HQ backend</h1><p className="muted">The app files are ready. Add your Supabase project URL and publishable/anon key in a local <code>.env</code> file, then restart the development server.</p><ol className="steps"><li>Create a Supabase project.</li><li>Run <code>supabase/schema.sql</code> in the SQL Editor.</li><li>Copy <code>.env.example</code> to <code>.env</code> and add your project credentials.</li><li>Run <code>npm install</code> then <code>npm run dev</code>.</li></ol><p className="tiny muted">Never put a Supabase service-role key in this frontend.</p></div></main>}
 
