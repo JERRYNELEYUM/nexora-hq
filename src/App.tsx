@@ -5,6 +5,7 @@ import SupportModule from "./SupportModule";
 import FinanceModule from "./FinanceModule";
 import OperationsSummary from "./OperationsSummary";
 import Attachments from "./Attachments";
+import ClientProfile from "./ClientProfile";
 import {
   Activity, AppWindow, Building2, CircleHelp, CreditCard, LayoutDashboard,
   LogOut, Menu, Plus, Search, Settings, ShieldCheck, Users, X, UserPlus,
@@ -84,6 +85,7 @@ export default function App() {
   const [session, setSession] = useState<any>(null);
   const [section, setSection] = useState<Section>("Overview");
   const [filesClientId, setFilesClientId] = useState<string | null>(null);
+  const [profileClientId, setProfileClientId] = useState<string | null>(null);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientAssignments, setClientAssignments] = useState<
   Record<string, "view" | "edit">
@@ -773,8 +775,33 @@ async function changeApplicationArchiveStatus(archive: boolean) {
   organizationId={organizationId}
   canAccessFinance={canAccessFinance}
 /> :
-          section==="Clients" ? <><section className="panel"><div className="toolbar"><div><b>Client directory</b><p className="muted tiny">Prospects and active client accounts</p></div><div className="search"><Search size={16}/><input placeholder="Search clients…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div><div className="table-wrap"><table><thead><tr><th>CLIENT</th><th>BUSINESS TYPE</th><th>LOCATION</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>{filtered.map(c=><tr key={c.id}><td><b>{c.client_name}</b><small className="subcell">{c.id.slice(0,8)}</small></td><td>{c.business_type||"—"}</td><td>{c.location||"—"}</td><td><span className={`status ${c.status}`}>{c.status}</span></td><td>{new Date(c.created_at).toLocaleDateString()}</td>
+          section==="Clients" ? (
+  profileClientId && organizationId && clients.some(c => c.id === profileClientId) ? (
+    <ClientProfile
+      client={clients.find(c => c.id === profileClientId)!}
+      organizationId={organizationId}
+      apps={apps}
+      clientApplications={clientApplications}
+      canWriteFiles={
+        canManageClientFiles ||
+        clientAssignments[profileClientId] === "edit"
+      }
+      canManageSupport={canManageSupport}
+      canAccessFinance={canAccessFinance}
+      onBack={() => setProfileClientId(null)}
+    />
+  ) : <><section className="panel"><div className="toolbar"><div><b>Client directory</b><p className="muted tiny">Prospects and active client accounts</p></div><div className="search"><Search size={16}/><input placeholder="Search clients…" value={search} onChange={e=>setSearch(e.target.value)}/></div></div><div className="table-wrap"><table><thead><tr><th>CLIENT</th><th>BUSINESS TYPE</th><th>LOCATION</th><th>STATUS</th><th>CREATED</th><th></th></tr></thead><tbody>{filtered.map(c=><tr key={c.id}><td><b>{c.client_name}</b><small className="subcell">{c.id.slice(0,8)}</small></td><td>{c.business_type||"—"}</td><td>{c.location||"—"}</td><td><span className={`status ${c.status}`}>{c.status}</span></td><td>{new Date(c.created_at).toLocaleDateString()}</td>
 <td>
+  <button
+  type="button"
+  className="secondary"
+  onClick={() => {
+    setProfileClientId(c.id);
+    setFilesClientId(null);
+  }}
+>
+  View Profile
+</button>
   {(canManageClients || clientAssignments[c.id] === "edit") && (
     <button
       type="button"
@@ -822,7 +849,8 @@ async function changeApplicationArchiveStatus(archive: boolean) {
 </tr>)}{!filtered.length&&<tr><td colSpan={6} className="empty">No client records found.</td></tr>}</tbody></table></div></section>{filesClientId && organizationId && <section className="panel" style={{marginTop:18}}><div className="toolbar"><div><b>{clients.find(c=>c.id===filesClientId)?.client_name ?? "Client"}</b><p className="muted tiny">Contracts, agreements and other client documents</p></div><button type="button" className="icon-btn" aria-label="Close files" onClick={()=>setFilesClientId(null)}><X size={18}/></button></div><Attachments organizationId={organizationId} entityType="client" entityId={filesClientId} canWrite={
   canManageClientFiles ||
   clientAssignments[filesClientId] === "edit"
-} title="Client files"/></section>}</> :
+} title="Client files"/></section>}</>
+  ) :
           section==="Applications" ? <section className="panel"><div className="toolbar">
   <div>
     <b>Application registry ({apps.length})</b>
